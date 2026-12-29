@@ -21,6 +21,8 @@ const auth=firebase.auth(), db=firebase.firestore(), col=db.collection("customer
 db.enablePersistence().catch(()=>{});
 let list=[], open=null, pending=false, stop=null, find="", page="", day="", month="", editing=false, FONT="";
 fetch("nastaleeq.woff2").then(r=>r.blob()).then(b=>{const f=new FileReader();f.onload=()=>FONT=f.result;f.readAsDataURL(b)}).catch(()=>{});
+const act=(what,eid)=>({at:Date.now(),by:auth.currentUser.email,what,eid:eid||""});
+let resume=null;
 const tag=c=>c.black?' <span class="tag">BLACKLIST</span>':"";
 const $=id=>document.getElementById(id), view=$("v");
 const esc=s=>String(s??"").replace(/[&<>"]/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]));
@@ -39,7 +41,7 @@ auth.onAuthStateChanged(u=>{
     if(!open){ if(!page)home(); else if(!/INPUT|SELECT/.test(document.activeElement.tagName))report() } else if(!/INPUT|SELECT/.test(document.activeElement.tagName)) ledger(); 
   },e=>view.textContent=e.message);
 });
-const TABS=[["","Customers"],["ledger","Ledger"],["daily","Daily"],["month","Monthly"],["due1","1 Month"],["due2","2 Months"],["black","Blacklist"]];
+const TABS=[["","Customers"],["ledger","Ledger"],["daily","Daily"],["month","Monthly"],["due1","1 Month"],["due2","2 Months"],["black","Blacklist"],["activity","Activity"]];
 function tabs(){
   $("tabs").innerHTML=TABS.map(t=>'<button data-p="'+t[0]+'" class="'+(t[0]===page?"on":"")+'">'+t[1]+'</button>').join("");
   $("tabs").querySelectorAll("button").forEach(x=>x.onclick=()=>{page=x.dataset.p;open=null;day=today();month=today().slice(0,7);page?report():home();scrollTo(0,0)});
@@ -60,7 +62,7 @@ function printLedger(c){
   printDoc(num(c)+" - "+esc(c.name_en)+" "+esc(c.name_ur),'<table><tr><th>Date</th><th>Description</th><th>Credit</th><th>Received</th><th>Balance</th></tr>'+rows.join("")+'</table><p><b>Balance: '+money(bal(c))+'</b></p>');
 }
 function printReport(){
-  const x=view.cloneNode(true), t=TABS.find(t=>t[0]===page)[1]+(page==="daily"?" - "+day:page==="month"?" - "+month:page==="black"?"":" unpaid");
+  const x=view.cloneNode(true), t=TABS.find(t=>t[0]===page)[1]+(page==="daily"?" - "+day:page==="month"?" - "+month:page==="black"||page==="activity"?"":" unpaid");
   x.querySelectorAll("button,input,h3").forEach(e=>e.remove());
   printDoc(t,x.innerHTML);
 }
@@ -83,7 +85,7 @@ function customerForm(c){
     if(raw&&!mobile)return alert("Check the phone number");
     editing=false;
     const data={name_en,name_ur,mobile};
-    (c?col.doc(c.id).update(data):col.add({serial:list.reduce((a,x)=>Math.max(a,x.serial),0)+1,...data,entries:[]})).catch(e=>alert(e.message));
+    (c?col.doc(c.id).update({...data,log:FV.arrayUnion(act("Edited customer. Before: "+c.name_en+" "+(c.name_ur||"")+" "+showPhone(c.mobile)+" | After: "+name_en+" "+name_ur+" "+showPhone(mobile)))}):col.add({serial:list.reduce((a,x)=>Math.max(a,x.serial),0)+1,...data,entries:[],log:[act("Added customer")]})).catch(e=>alert(e.message));
     c?ledger():home();
   };
 }
@@ -172,6 +174,12 @@ async function whatsapp(c){
     else await P.Share.share({text,files});
   }catch(e){if(!/cancel/i.test(e.message))alert(e.message)}
 }
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState!=="visible"||!resume)return;
+  const id=resume; resume=null;
+  setTimeout(()=>{const c=list.find(x=>x.id===id);
+    if(c&&open===id&&$("wn")&&confirm("Greeting sent? Send the statement to "+c.name_en+" now?"))whatsapp(c)},500);
+});
 function login(){
   $("tabs").innerHTML=""; page=""; open=null; editing=false;
   view.innerHTML='<input id="em" placeholder="Email"><input id="pw" type="password" placeholder="Password"><button id="go">Log in</button><p id="msg" class="red"></p>';
@@ -206,18 +214,19 @@ function ledger(){
     let why="";
     if(c.black){if(!confirm("Remove from blacklist?"))return}
     else{why=prompt("Reason for blacklist (optional)","");if(why===null)return}
-    col.doc(c.id).update({black:!c.black,blackNote:why.trim()}).catch(x=>alert(x.message));
+    col.doc(c.id).update({black:!c.black,blackNote:why.trim(),log:FV.arrayUnion(act(c.black?"Removed from blacklist":"Added to blacklist "+why.trim()))}).catch(x=>alert(x.message));
   };
-  $("wa").onclick=()=>whatsapp(c); if($("oc"))$("oc").onclick=()=>{location.href="https://wa.me/"+c.mobile+"?text="+encodeURIComponent(message(c,Number($("wn").value),true))}; $("pr").onclick=()=>printLedger(c);
+  $("wa").onclick=()=>whatsapp(c); if($("oc"))$("oc").onclick=()=>{resume=$("wf").value==="text"?null:c.id;location.href="https://wa.me/"+c.mobile+"?text="+encodeURIComponent(message(c,Number($("wn").value),true))}; $("pr").onclick=()=>printLedger(c);
   $("mob").onclick=()=>customerForm(c);
   $("save").onclick=()=>{
     const amt=Number($("a").value), type=$("t").value; if(!(amt>0))return alert("Enter the amount");
     if(c.black&&type==="c"&&!confirm("This customer is BLACKLISTED. Give credit anyway?"))return;
+    if(type==="r"&&!confirm("Received Rs "+money(amt)+" from "+c.name_en+". Save this entry?"))return;
     const e={id:Date.now()+"-"+Math.random().toString(36).slice(2,7),d:$("d").value||today(),t:$("n").value.trim(),c:type==="c"?amt:0,r:type==="r"?amt:0,by:auth.currentUser.email};
     $("a").value=$("n").value=""; document.activeElement.blur();
-    col.doc(c.id).update({entries:FV.arrayUnion(e)}).catch(x=>alert(x.message));
+    col.doc(c.id).update({entries:FV.arrayUnion(e),log:FV.arrayUnion(act("Added "+what(e),e.id))}).catch(x=>alert(x.message));
   };
-  view.querySelectorAll("u").forEach(u=>u.onclick=()=>{if(confirm("Delete this entry?"))col.doc(c.id).update({entries:FV.arrayRemove(rows[u.dataset.i].e)})});
+  view.querySelectorAll("u").forEach(u=>u.onclick=()=>{if(confirm("Delete this entry?"))col.doc(c.id).update({entries:FV.arrayRemove(rows[u.dataset.i].e),log:FV.arrayUnion(act("Deleted "+what(rows[u.dataset.i].e),rows[u.dataset.i].e.id))})});
 }
 function picker(){
   return '<label for="sel">Select customer</label><select id="sel"><option value="">Choose...</option>'+list.map(c=>'<option value="'+c.id+'"'+(c.id===open?" selected":"")+'>'+num(c)+" - "+esc(c.name_en)+" "+esc(c.name_ur)+(c.black?" (BLACKLIST)":"")+'</option>').join("")+'</select>';
@@ -228,6 +237,14 @@ function details(c){
   return '<div class="row'+(c.black?" blk":"")+'"><span>Phone: '+esc(showPhone(c.mobile)||"Not saved")+'<br>Total credit: '+money(en.reduce((a,e)=>a+e.c,0))+'<br>Total received: '+money(en.reduce((a,e)=>a+e.r,0))+'<br>Last payment: '+esc(paid||"Never")+'<br>Entries: '+en.length+(c.black?'<br><b>Blacklisted</b> '+esc(c.blackNote):"")+'</span></div>';
 }
 // reports
+const NAMES={phone1:"Umar",phone2:"Arslan",phone3:"Kamran",phone4:"Imran"};
+const who=m=>{const u=String(m).split("@")[0];return NAMES[u]||u};
+const what=e=>(e.c?"Credit "+money(e.c):"Received "+money(e.r))+" dated "+e.d+(e.t?" ("+e.t+")":"");
+function activity(){
+  return list.flatMap(c=>{const log=c.log||[], seen=new Set(log.filter(l=>l.what.startsWith("Added ")).map(l=>l.eid));
+    const older=(c.entries||[]).filter(e=>e.by&&!seen.has(e.id)).map(e=>({at:parseInt(e.id)||0,by:e.by,what:"Added "+what(e)}));
+    return[...log,...older].map(l=>({c,...l}))}).sort((a,b)=>b.at-a.at).slice(0,300);
+}
 const old=e=>/^(Previous Balance|سابقہ بقایا)/.test(e.t||"");
 const sum=(a,k)=>a.reduce((s,x)=>s+x[k],0);
 const line=(c,right,sub)=>'<div class="row" data-id="'+c.id+'"><span>'+num(c)+" - "+esc(c.name_en)+tag(c)+'<br><small>'+esc(c.name_ur)+(sub?"<br>"+esc(sub):"")+'</small></span><span style="text-align:right">'+right+'</span></div>';
@@ -251,6 +268,8 @@ function report(){
   if(page==="black"){
     const rows=list.filter(c=>c.black);
     h+='<h3>Blacklist</h3><p>'+rows.length+' customers, balance <b>'+money(rows.reduce((a,c)=>a+bal(c),0))+'</b></p>'+rows.map(c=>line(c,'<b>'+money(bal(c))+'</b>',c.blackNote)).join("");
+  }else if(page==="activity"){
+    h+='<h3>Activity (latest 300)</h3>'+activity().map(a=>line(a.c,'<b>'+esc(who(a.by))+'</b><br><small>'+esc(a.at?new Date(a.at).toLocaleString("en-GB"):"")+'</small>',a.what)).join("");
   }else if(page==="daily"){
     const rows=list.flatMap(c=>(c.entries||[]).filter(e=>e.d===day&&!old(e)).map(e=>({c,e,cr:e.c,rc:e.r})));
     h+='<h3>Daily</h3><input id="pick" type="date" value="'+day+'">'+rows.map(x=>line(x.c,x.cr?'<span class="red">Credit '+money(x.cr)+'</span>':'<span class="green">Received '+money(x.rc)+'</span>',x.e.t)).join("")+
