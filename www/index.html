@@ -1,10 +1,12 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Urooj Ledger</title><style>
-body{margin:0;font:16px sans-serif;background:#0b1020;color:#eee;padding:40px 12px 40px}
+body{margin:0;font:16px sans-serif;background:#0b1020;color:#eee;padding:0 12px 40px}
+header{position:sticky;top:0;background:#0b1020;padding:40px 0 4px;z-index:1}header h3{margin:4px 0}
+#tabs{display:grid;grid-template-columns:repeat(5,1fr)}#tabs button{margin:0;padding:10px 2px;font-size:13px;background:none;border:0;border-bottom:3px solid #234;border-radius:0;color:#99a}#tabs button.on{border-color:#4d8dff;color:#fff;font-weight:bold}
 input,select,button{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin:5px 0;border-radius:8px;border:1px solid #345;background:#141b30;color:#eee}
 button{background:#2563c9;border:0}.row{display:flex;justify-content:space-between;gap:8px;padding:10px 4px;border-bottom:1px solid #234}
 .red{color:#f88}.green{color:#7d7}small{color:#99a}</style></head><body>
-<h3>UROOJ SUPER STORE</h3><div id="v">Loading...</div>
+<header><h3>UROOJ SUPER STORE</h3><nav id="tabs"></nav></header><div id="v">Loading...</div>
 <script src="firebase-app-compat.js"></script><script src="firebase-auth-compat.js"></script><script src="firebase-firestore-compat.js"></script>
 <script src="config.js"></script><script>
 firebase.initializeApp(firebaseConfig);
@@ -27,20 +29,61 @@ auth.onAuthStateChanged(u=>{
     if(!open){ if(!page)home(); else if(!/INPUT/.test(document.activeElement.tagName))report() } else if(!/INPUT|SELECT/.test(document.activeElement.tagName)) ledger(); 
   },e=>view.textContent=e.message);
 });
+const TABS=[["","Customers"],["daily","Daily"],["month","Monthly"],["due1","1 Month"],["due2","2 Months"]];
+function tabs(){
+  $("tabs").innerHTML=TABS.map(t=>'<button data-p="'+t[0]+'" class="'+(t[0]===page?"on":"")+'">'+t[1]+'</button>').join("");
+  $("tabs").querySelectorAll("button").forEach(x=>x.onclick=()=>{page=x.dataset.p;open=null;day=today();month=today().slice(0,7);page?report():home();scrollTo(0,0)});
+}
+function printDoc(title,body){
+  const html='<!doctype html><html><head><meta charset="utf-8"><style>body{font:13px sans-serif;color:#000}table{width:100%;border-collapse:collapse}td,th{border:1px solid #999;padding:4px;text-align:left}.row{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #999}h3{margin:8px 0}</style></head><body><h2>UROOJ SUPER STORE</h2><h3>'+title+'</h3><p>Printed '+today()+'</p>'+body+'</body></html>';
+  const P=window.Capacitor&&window.Capacitor.Plugins.Printer;
+  if(!P)return alert("Printing works only in the installed app");
+  P.printHtml({name:"Urooj "+today(),html}).catch(e=>alert(e.message));
+}
+function printList(){
+  const shown=list.filter(c=>(num(c)+" "+c.name_en+" "+c.name_ur).toLowerCase().includes(find));
+  printDoc("Customer balances",'<table><tr><th>No.</th><th>Name</th><th>Balance</th></tr>'+shown.map(c=>'<tr><td>'+num(c)+'</td><td>'+esc(c.name_en)+' '+esc(c.name_ur)+'</td><td>'+money(bal(c))+'</td></tr>').join("")+'</table><p><b>Total: '+money(shown.reduce((a,c)=>a+bal(c),0))+'</b></p>');
+}
+function printLedger(c){
+  let run=0;
+  const rows=[...(c.entries||[])].sort((a,b)=>a.d.localeCompare(b.d)).map(e=>{run+=e.c-e.r;return'<tr><td>'+esc(e.d)+'</td><td>'+esc(e.t)+'</td><td>'+(e.c?money(e.c):"")+'</td><td>'+(e.r?money(e.r):"")+'</td><td>'+money(run)+'</td></tr>'});
+  printDoc(num(c)+" - "+esc(c.name_en)+" "+esc(c.name_ur),'<table><tr><th>Date</th><th>Description</th><th>Credit</th><th>Received</th><th>Balance</th></tr>'+rows.join("")+'</table><p><b>Balance: '+money(bal(c))+'</b></p>');
+}
+function printReport(){
+  const x=view.cloneNode(true), t=TABS.find(t=>t[0]===page)[1]+(page==="daily"?" - "+day:page==="month"?" - "+month:" unpaid");
+  x.querySelectorAll("button,input,h3").forEach(e=>e.remove());
+  printDoc(t,x.innerHTML);
+}
+function setMobile(c){
+  const v=prompt("WhatsApp number, e.g. 03001234567",c.mobile||""); if(v===null)return "";
+  let d=v.replace(/\D/g,"");
+  if(d.startsWith("00"))d=d.slice(2); else if(d.startsWith("0"))d="92"+d.slice(1); else if(d.length===10&&d[0]==="3")d="92"+d;
+  if(d.length<11||d.length>15){alert("That number is not complete");return ""}
+  c.mobile=d; col.doc(c.id).update({mobile:d}).catch(e=>alert(e.message));
+  return d;
+}
+function whatsapp(c){
+  const m=c.mobile||setMobile(c); if(!m)return;
+  const b=Math.round(bal(c)), amt="Rs "+money(Math.abs(b));
+  const text="UROOJ SUPER STORE\n"+c.name_en+(c.name_ur?" / "+c.name_ur:"")+"\nDate: "+today()+"\n"+
+    (b<0?"Advance with us: "+amt+"\nآپ کی ایڈوانس رقم: "+amt:"Balance due: "+amt+"\nآپ کی بقایا رقم: "+amt);
+  location.href="https://wa.me/"+m+"?text="+encodeURIComponent(text);
+}
 function login(){
+  $("tabs").innerHTML=""; page=""; open=null;
   view.innerHTML='<input id="em" placeholder="Email"><input id="pw" type="password" placeholder="Password"><button id="go">Log in</button><p id="msg" class="red"></p>';
   $("go").onclick=()=>auth.signInWithEmailAndPassword($("em").value.trim(),$("pw").value).catch(e=>$("msg").textContent=e.message);
 }
 function home(){
-  open=null;
-  view.innerHTML='<small>'+(pending?"Waiting to sync...":"")+'</small><p>Total balance: <b>'+money(list.reduce((a,c)=>a+bal(c),0))+'</b> ('+list.length+' customers)</p><button data-p="daily">Daily</button><button data-p="month">Monthly</button><button data-p="due1">1 Month Unpaid</button><button data-p="due2">2 Months Unpaid</button><button id="bk">Backup to Google Drive</button><input id="q" placeholder="Search name or number"><div id="l"></div><button id="add">Add customer</button>'+
+  open=null; tabs();
+  view.innerHTML='<small>'+(pending?"Waiting to sync...":"")+'</small><p>Total balance: <b>'+money(list.reduce((a,c)=>a+bal(c),0))+'</b> ('+list.length+' customers)</p><button id="pr">Print list</button><button id="bk">Backup to Google Drive</button><input id="q" placeholder="Search name or number"><div id="l"></div><button id="add">Add customer</button>'+
     (list.length?'':'<p>Import old records (once only, on one phone):</p><input id="imp" type="file">')+'<button id="out">Log out</button>';
   $("q").value=find;
   const show=()=>{find=$("q").value.toLowerCase();
     $("l").innerHTML=list.filter(c=>(num(c)+" "+c.name_en+" "+c.name_ur).toLowerCase().includes(find)).map(c=>'<div class="row" data-id="'+c.id+'"><span>'+num(c)+" - "+esc(c.name_en)+"<br><small>"+esc(c.name_ur)+'</small></span><b>'+money(bal(c))+'</b></div>').join("");
     $("l").querySelectorAll(".row").forEach(r=>r.onclick=()=>{open=r.dataset.id;ledger()})};
   $("q").oninput=show; show();
-  view.querySelectorAll("[data-p]").forEach(x=>x.onclick=()=>{page=x.dataset.p;day=today();month=today().slice(0,7);report()});
+  $("pr").onclick=printList;
   $("bk").onclick=backup; $("add").onclick=addCustomer; $("out").onclick=()=>auth.signOut();
   if($("imp"))$("imp").onchange=importFile;
 }
@@ -55,10 +98,12 @@ function ledger(){
   let run=0;
   const rows=[...(c.entries||[])].sort((a,b)=>a.d.localeCompare(b.d)).map(e=>{run+=e.c-e.r;return{e,run}}).reverse();
   view.innerHTML='<button id="back">Back</button><h3>'+num(c)+" - "+esc(c.name_en)+'<br>'+esc(c.name_ur)+'</h3><p>Balance: <b>'+money(bal(c))+'</b> <small>'+(pending?"Waiting to sync...":"")+'</small></p>'+
-    '<input id="d" type="date"><select id="t"><option value="c">Credit / واجب الادا</option><option value="r">Received / وصول</option></select><input id="a" type="number" inputmode="decimal" placeholder="Amount"><input id="n" placeholder="Description"><button id="save">Save entry</button>'+
+    '<button id="wa" style="background:#178a4c">Send balance on WhatsApp</button><button id="pr">Print statement</button><button id="mob">'+(c.mobile?"Number: "+esc(c.mobile)+" (change)":"Add WhatsApp number")+'</button><input id="d" type="date"><select id="t"><option value="c">Credit / واجب الادا</option><option value="r">Received / وصول</option></select><input id="a" type="number" inputmode="decimal" placeholder="Amount"><input id="n" placeholder="Description"><button id="save">Save entry</button>'+
     rows.map((x,i)=>'<div class="row"><span>'+esc(x.e.d)+"<br><small>"+esc(x.e.t)+'</small></span><span class="'+(x.e.c?"red":"green")+'">'+(x.e.c?"Credit "+money(x.e.c):"Received "+money(x.e.r))+'<br><small>Bal '+money(x.run)+' · <u data-i="'+i+'">delete</u></small></span></div>').join("");
   $("d").value=keep[0]||today(); if(keep[1])$("t").value=keep[1]; $("a").value=keep[2]||""; $("n").value=keep[3]||"";
   $("back").onclick=()=>{open=null;page?report():home()};
+  $("wa").onclick=()=>whatsapp(c); $("pr").onclick=()=>printLedger(c);
+  $("mob").onclick=()=>{if(setMobile(c))ledger()};
   $("save").onclick=()=>{
     const amt=Number($("a").value), type=$("t").value; if(!(amt>0))return alert("Enter the amount");
     const e={id:Date.now()+"-"+Math.random().toString(36).slice(2,7),d:$("d").value||today(),t:$("n").value.trim(),c:type==="c"?amt:0,r:type==="r"?amt:0,by:auth.currentUser.email};
@@ -85,7 +130,8 @@ function overdue(){
   return [one,two].map(a=>a.sort((x,y)=>y.b-x.b));
 }
 function report(){
-  let h='<button id="back">Back</button>';
+  tabs();
+  let h='<button id="pr">Print</button>';
   if(page==="daily"){
     const rows=list.flatMap(c=>(c.entries||[]).filter(e=>e.d===day&&!old(e)).map(e=>({c,e,cr:e.c,rc:e.r})));
     h+='<h3>Daily</h3><input id="pick" type="date" value="'+day+'">'+rows.map(x=>line(x.c,x.cr?'<span class="red">Credit '+money(x.cr)+'</span>':'<span class="green">Received '+money(x.rc)+'</span>',x.e.t)).join("")+
@@ -101,7 +147,7 @@ function report(){
     h+='<h3>'+(page==="due1"?"1 Month":"2 Months")+' Unpaid</h3><p>'+rows.length+' customers, balance <b>'+money(sum(rows,"b"))+'</b></p>'+rows.map(x=>line(x.c,'<b>'+money(x.b)+'</b>',"Last payment: "+(x.paid||"Never"))).join("");
   }
   view.innerHTML=h;
-  $("back").onclick=()=>{page="";home()};
+  $("pr").onclick=printReport;
   if($("pick"))$("pick").onchange=ev=>{const v=ev.target.value;if(!v)return;if(page==="daily")day=v;else month=v;report()};
   view.querySelectorAll(".row").forEach(r=>r.onclick=()=>{open=r.dataset.id;ledger()});
 }
