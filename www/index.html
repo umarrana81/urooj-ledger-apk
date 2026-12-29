@@ -1,6 +1,6 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Urooj Ledger</title><style>
-body{margin:0;font:16px sans-serif;background:#0b1020;color:#eee;padding:12px 12px 40px}
+body{margin:0;font:16px sans-serif;background:#0b1020;color:#eee;padding:40px 12px 40px}
 input,select,button{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin:5px 0;border-radius:8px;border:1px solid #345;background:#141b30;color:#eee}
 button{background:#2563c9;border:0}.row{display:flex;justify-content:space-between;gap:8px;padding:10px 4px;border-bottom:1px solid #234}
 .red{color:#f88}.green{color:#7d7}small{color:#99a}</style></head><body>
@@ -10,7 +10,7 @@ button{background:#2563c9;border:0}.row{display:flex;justify-content:space-betwe
 firebase.initializeApp(firebaseConfig);
 const auth=firebase.auth(), db=firebase.firestore(), col=db.collection("customers"), FV=firebase.firestore.FieldValue;
 db.enablePersistence().catch(()=>{});
-let list=[], open=null, pending=false, stop=null, find="";
+let list=[], open=null, pending=false, stop=null, find="", page="", day="", month="";
 const $=id=>document.getElementById(id), view=$("v");
 const esc=s=>String(s??"").replace(/[&<>"]/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]));
 const money=n=>Math.round(n).toLocaleString("en-US");
@@ -24,7 +24,7 @@ auth.onAuthStateChanged(u=>{
   stop=col.orderBy("serial").onSnapshot({includeMetadataChanges:true},s=>{
     list=s.docs.map(d=>({id:d.id,...d.data()})); pending=s.metadata.hasPendingWrites;
     // do not wipe a form while someone is typing in it
-    if(!open) home(); else if(!/INPUT|SELECT/.test(document.activeElement.tagName)) ledger(); 
+    if(!open){ if(!page)home(); else if(!/INPUT/.test(document.activeElement.tagName))report() } else if(!/INPUT|SELECT/.test(document.activeElement.tagName)) ledger(); 
   },e=>view.textContent=e.message);
 });
 function login(){
@@ -33,14 +33,15 @@ function login(){
 }
 function home(){
   open=null;
-  view.innerHTML='<small>'+(pending?"Waiting to sync...":"")+'</small><p>Total balance: <b>'+money(list.reduce((a,c)=>a+bal(c),0))+'</b> ('+list.length+' customers)</p><input id="q" placeholder="Search name or number"><div id="l"></div><button id="add">Add customer</button>'+
+  view.innerHTML='<small>'+(pending?"Waiting to sync...":"")+'</small><p>Total balance: <b>'+money(list.reduce((a,c)=>a+bal(c),0))+'</b> ('+list.length+' customers)</p><button data-p="daily">Daily</button><button data-p="month">Monthly</button><button data-p="due1">1 Month Unpaid</button><button data-p="due2">2 Months Unpaid</button><button id="bk">Backup to Google Drive</button><input id="q" placeholder="Search name or number"><div id="l"></div><button id="add">Add customer</button>'+
     (list.length?'':'<p>Import old records (once only, on one phone):</p><input id="imp" type="file">')+'<button id="out">Log out</button>';
   $("q").value=find;
   const show=()=>{find=$("q").value.toLowerCase();
     $("l").innerHTML=list.filter(c=>(num(c)+" "+c.name_en+" "+c.name_ur).toLowerCase().includes(find)).map(c=>'<div class="row" data-id="'+c.id+'"><span>'+num(c)+" - "+esc(c.name_en)+"<br><small>"+esc(c.name_ur)+'</small></span><b>'+money(bal(c))+'</b></div>').join("");
     $("l").querySelectorAll(".row").forEach(r=>r.onclick=()=>{open=r.dataset.id;ledger()})};
   $("q").oninput=show; show();
-  $("add").onclick=addCustomer; $("out").onclick=()=>auth.signOut();
+  view.querySelectorAll("[data-p]").forEach(x=>x.onclick=()=>{page=x.dataset.p;day=today();month=today().slice(0,7);report()});
+  $("bk").onclick=backup; $("add").onclick=addCustomer; $("out").onclick=()=>auth.signOut();
   if($("imp"))$("imp").onchange=importFile;
 }
 function addCustomer(){
@@ -57,7 +58,7 @@ function ledger(){
     '<input id="d" type="date"><select id="t"><option value="c">Credit / واجب الادا</option><option value="r">Received / وصول</option></select><input id="a" type="number" inputmode="decimal" placeholder="Amount"><input id="n" placeholder="Description"><button id="save">Save entry</button>'+
     rows.map((x,i)=>'<div class="row"><span>'+esc(x.e.d)+"<br><small>"+esc(x.e.t)+'</small></span><span class="'+(x.e.c?"red":"green")+'">'+(x.e.c?"Credit "+money(x.e.c):"Received "+money(x.e.r))+'<br><small>Bal '+money(x.run)+' · <u data-i="'+i+'">delete</u></small></span></div>').join("");
   $("d").value=keep[0]||today(); if(keep[1])$("t").value=keep[1]; $("a").value=keep[2]||""; $("n").value=keep[3]||"";
-  $("back").onclick=home;
+  $("back").onclick=()=>{open=null;page?report():home()};
   $("save").onclick=()=>{
     const amt=Number($("a").value), type=$("t").value; if(!(amt>0))return alert("Enter the amount");
     const e={id:Date.now()+"-"+Math.random().toString(36).slice(2,7),d:$("d").value||today(),t:$("n").value.trim(),c:type==="c"?amt:0,r:type==="r"?amt:0,by:auth.currentUser.email};
@@ -65,6 +66,52 @@ function ledger(){
     col.doc(c.id).update({entries:FV.arrayUnion(e)}).catch(x=>alert(x.message));
   };
   view.querySelectorAll("u").forEach(u=>u.onclick=()=>{if(confirm("Delete this entry?"))col.doc(c.id).update({entries:FV.arrayRemove(rows[u.dataset.i].e)})});
+}
+// reports
+const old=e=>/^(Previous Balance|سابقہ بقایا)/.test(e.t||"");
+const sum=(a,k)=>a.reduce((s,x)=>s+x[k],0);
+const line=(c,right,sub)=>'<div class="row" data-id="'+c.id+'"><span>'+num(c)+" - "+esc(c.name_en)+'<br><small>'+esc(c.name_ur)+(sub?"<br>"+esc(sub):"")+'</small></span><span style="text-align:right">'+right+'</span></div>';
+function monthsAgo(n){const t=new Date(today()+"T00:00:00Z"),y=t.getUTCFullYear(),m=t.getUTCMonth()-n;
+  return new Date(Date.UTC(y,m,Math.min(t.getUTCDate(),new Date(Date.UTC(y,m+1,0)).getUTCDate()))).toISOString().slice(0,10)}
+function overdue(){
+  const one=[],two=[];
+  list.forEach(c=>{let b=0,paid="",since="",carried=false;
+    [...(c.entries||[])].sort((a,z)=>a.d.localeCompare(z.d)).forEach(e=>{const before=b;b=Math.round((b+e.c-e.r)*100)/100;
+      if(before<=0&&b>0){since=e.d;carried=old(e)} if(e.r>0)paid=e.d||paid});
+    if(b<=0)return;
+    const start=paid>since?paid:since, row={c,b,paid};
+    if(!start||start<=monthsAgo(2))two.push(row);
+    else if(start<=monthsAgo(1)||((start<="2026-11-30"||carried)&&paid<="2026-11-30"))one.push(row)});
+  return [one,two].map(a=>a.sort((x,y)=>y.b-x.b));
+}
+function report(){
+  let h='<button id="back">Back</button>';
+  if(page==="daily"){
+    const rows=list.flatMap(c=>(c.entries||[]).filter(e=>e.d===day&&!old(e)).map(e=>({c,e,cr:e.c,rc:e.r})));
+    h+='<h3>Daily</h3><input id="pick" type="date" value="'+day+'">'+rows.map(x=>line(x.c,x.cr?'<span class="red">Credit '+money(x.cr)+'</span>':'<span class="green">Received '+money(x.rc)+'</span>',x.e.t)).join("")+
+      '<p>Total Credit: <b>'+money(sum(rows,"cr"))+'</b><br>Total Received: <b>'+money(sum(rows,"rc"))+'</b></p>';
+  }else if(page==="month"){
+    const rows=list.map(c=>{const r={c,op:0,cr:0,rc:0};(c.entries||[]).forEach(e=>{const m=e.d.slice(0,7);
+        if(m<month||(m===month&&old(e)))r.op+=e.c-e.r; else if(m===month){r.cr+=e.c;r.rc+=e.r}});
+      r.cl=r.op+r.cr-r.rc;return r}).filter(r=>r.op||r.cr||r.rc);
+    h+='<h3>Monthly</h3><input id="pick" type="month" value="'+month+'"><p>Opening <b>'+money(sum(rows,"op"))+'</b><br>Credit <b>'+money(sum(rows,"cr"))+'</b><br>Received <b>'+money(sum(rows,"rc"))+'</b><br>Closing <b>'+money(sum(rows,"cl"))+'</b></p>'+
+      rows.map(r=>line(r.c,'<b>'+money(r.cl)+'</b><br><small>+'+money(r.cr)+" / -"+money(r.rc)+'</small>')).join("");
+  }else{
+    const rows=overdue()[page==="due1"?0:1];
+    h+='<h3>'+(page==="due1"?"1 Month":"2 Months")+' Unpaid</h3><p>'+rows.length+' customers, balance <b>'+money(sum(rows,"b"))+'</b></p>'+rows.map(x=>line(x.c,'<b>'+money(x.b)+'</b>',"Last payment: "+(x.paid||"Never"))).join("");
+  }
+  view.innerHTML=h;
+  $("back").onclick=()=>{page="";home()};
+  if($("pick"))$("pick").onchange=ev=>{const v=ev.target.value;if(!v)return;if(page==="daily")day=v;else month=v;report()};
+  view.querySelectorAll(".row").forEach(r=>r.onclick=()=>{open=r.dataset.id;ledger()});
+}
+async function backup(){
+  try{
+    const {Filesystem,Share}=window.Capacitor.Plugins, name="urooj_backup_"+today()+".json";
+    const data=list.map(({id,...c})=>c);
+    const f=await Filesystem.writeFile({path:name,data:JSON.stringify(data),directory:"CACHE",encoding:"utf8"});
+    await Share.share({title:name,files:[f.uri]});
+  }catch(e){if(!/cancel/i.test(e.message))alert(e.message)}
 }
 async function importFile(ev){
   try{
