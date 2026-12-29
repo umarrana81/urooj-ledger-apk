@@ -197,7 +197,7 @@ function ledger(){
   let run=0;
   const rows=[...(c.entries||[])].sort((a,b)=>a.d.localeCompare(b.d)).map(e=>{run+=e.c-e.r;return{e,run}}).reverse();
   view.innerHTML=(page==="ledger"?picker():'<button id="back">Back</button>')+'<h3>'+num(c)+" - "+esc(c.name_en)+tag(c)+'<br>'+esc(c.name_ur)+'</h3><p>Balance: <b>'+money(bal(c))+'</b> <small>'+(pending?"Waiting to sync...":"")+'</small></p>'+
-    details(c)+'<select id="wn"><option value="20">Last 20 entries</option><option value="30">Last 30 entries</option><option value="40">Last 40 entries</option><option value="50">Last 50 entries</option><option value="0">All entries</option></select><select id="wf"><option value="image">Send as image</option><option value="pdf">Send as PDF</option><option value="text">Send as text</option></select><button id="wa" class="wa">Send on WhatsApp</button><button id="pr" class="alt">Print statement</button><button id="mob" class="alt">Edit customer</button><button id="bl" class="alt">'+(c.black?"Remove from blacklist":"Add to blacklist")+'</button><input id="d" type="date"><select id="t"><option value="c">Credit / واجب الادا</option><option value="r">Received / وصول</option></select><input id="a" type="number" inputmode="decimal" placeholder="Amount"><input id="n" placeholder="Description"><button id="save">Save entry</button>'+
+    details(c)+'<select id="wn"><option value="20">Last 20 entries</option><option value="30">Last 30 entries</option><option value="40">Last 40 entries</option><option value="50">Last 50 entries</option><option value="0">All entries</option></select><select id="wf"><option value="image">Send as image</option><option value="pdf">Send as PDF</option><option value="text">Send as text</option></select><button id="wa" class="wa">Send on WhatsApp</button>'+(c.mobile?'<button id="oc" class="alt">Open chat (first time)</button>':'')+'<button id="pr" class="alt">Print statement</button><button id="mob" class="alt">Edit customer</button><button id="bl" class="alt">'+(c.black?"Remove from blacklist":"Add to blacklist")+'</button><input id="d" type="date"><select id="t"><option value="c">Credit / واجب الادا</option><option value="r">Received / وصول</option></select><input id="a" type="number" inputmode="decimal" placeholder="Amount"><input id="n" placeholder="Description"><button id="save">Save entry</button>'+
     rows.map((x,i)=>'<div class="row"><span>'+esc(x.e.d)+"<br><small>"+esc(x.e.t)+'</small></span><span class="'+(x.e.c?"red":"green")+'">'+(x.e.c?"Credit "+money(x.e.c):"Received "+money(x.e.r))+'<br><small>Bal '+money(x.run)+' · <u data-i="'+i+'">delete</u></small></span></div>').join("");
   $("d").value=keep[0]||today(); if(keep[1])$("t").value=keep[1]; $("a").value=keep[2]||""; $("n").value=keep[3]||""; if(keep[4])$("wn").value=keep[4]; if(keep[5])$("wf").value=keep[5];
   if($("back"))$("back").onclick=()=>{open=null;page?report():home()};
@@ -208,7 +208,7 @@ function ledger(){
     else{why=prompt("Reason for blacklist (optional)","");if(why===null)return}
     col.doc(c.id).update({black:!c.black,blackNote:why.trim()}).catch(x=>alert(x.message));
   };
-  $("wa").onclick=()=>whatsapp(c); $("pr").onclick=()=>printLedger(c);
+  $("wa").onclick=()=>whatsapp(c); if($("oc"))$("oc").onclick=()=>{location.href="https://wa.me/"+c.mobile+"?text="+encodeURIComponent(message(c,Number($("wn").value),true))}; $("pr").onclick=()=>printLedger(c);
   $("mob").onclick=()=>customerForm(c);
   $("save").onclick=()=>{
     const amt=Number($("a").value), type=$("t").value; if(!(amt>0))return alert("Enter the amount");
