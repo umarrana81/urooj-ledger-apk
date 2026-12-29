@@ -15,8 +15,31 @@ jobs:
             curl -fsSL -o www/firebase-$f-compat.js https://www.gstatic.com/firebasejs/10.12.2/firebase-$f-compat.js
           done
           npm install
+          cp node_modules/@fontsource/noto-nastaliq-urdu/files/noto-nastaliq-urdu-arabic-400-normal.woff2 www/nastaleeq.woff2
           npx cap add android
+          cp native/*.java android/app/src/main/java/pk/urooj/ledger/
           npx cap sync android
+          cat >> android/app/build.gradle <<'GRADLE'
+          android {
+              signingConfigs {
+                  debug {
+                      storeFile file('../../debug.keystore')
+                      storePassword 'android'
+                      keyAlias 'androiddebugkey'
+                      keyPassword 'android'
+                  }
+              }
+              defaultConfig {
+                  versionCode Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1') + 1
+              }
+          }
+          GRADLE
           cd android && chmod +x gradlew && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with: { name: urooj-apk, path: android/app/build/outputs/apk/debug/app-debug.apk }
+                cd android && chmod +x gradlew && ./gradlew assembleDebug
+          "$(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
+
+
+
+
