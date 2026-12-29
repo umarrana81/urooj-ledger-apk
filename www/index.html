@@ -84,12 +84,85 @@ function customerForm(c){
     c?ledger():home();
   };
 }
-function whatsapp(c){
-  const m=c.mobile; if(!m){alert("Add the phone number first");return customerForm(c)}
-  const b=Math.round(bal(c)), amt="Rs "+money(Math.abs(b));
-  const text="UROOJ SUPER STORE\n"+c.name_en+(c.name_ur?" / "+c.name_ur:"")+"\nDate: "+today()+"\n"+
-    (b<0?"Advance with us: "+amt+"\nآپ کی ایڈوانس رقم: "+amt:"Balance due: "+amt+"\nآپ کی بقایا رقم: "+amt);
-  location.href="https://wa.me/"+m+"?text="+encodeURIComponent(text);
+function statement(c,n){
+  let run=0;
+  const all=[...(c.entries||[])].sort((a,b)=>a.d.localeCompare(b.d)).map(e=>{run+=e.c-e.r;return{e,run}});
+  const rows=n?all.slice(-n):all, f=rows[0];
+  return{rows,prev:rows.length<all.length?f.run-f.e.c+f.e.r:null};
+}
+function message(c,n,attached){
+  const b=Math.round(bal(c));
+  return "السلام علیکم "+(c.name_ur||c.name_en)+"،\n"+
+    "آپ کا کھاتہ("+(n?"آخری "+n+" اندراجات":"تمام اندراجات")+") "+(attached?"ساتھ منسلک ہے۔":"نیچے درج ہے۔")+"\n"+
+    (b<0?"ایڈوانس رقم: ":"واجب الادا رقم: ")+money(Math.abs(b))+"\nشکریہ۔";
+}
+function pages(c,n){
+  const {rows,prev}=statement(c,n), per=40, out=[], total=Math.max(1,Math.ceil(rows.length/per));
+  for(let p=0;p<total;p++){
+    const part=rows.slice(p*per,(p+1)*per), cv=document.createElement("canvas"), W=1080;
+    cv.width=W; cv.height=360+part.length*46+(p===0&&prev!==null?46:0);
+    const g=cv.getContext("2d");
+    const put=(t,x,y,al,col,font,max)=>{g.textAlign=al||"left";g.fillStyle=col||"#1d2233";g.font=font||"26px sans-serif";g.fillText(t,x,y,max)};
+    g.fillStyle="#fff";g.fillRect(0,0,W,cv.height);g.fillStyle="#8e1f2f";g.fillRect(0,0,W,110);
+    put("UROOJ SUPER STORE",W/2,70,"center","#fff","bold 44px serif");
+    put(num(c)+" - "+c.name_en,30,160,"left","#1d2233","bold 32px sans-serif",600);
+    put(c.name_ur||"",W-30,160,"right","#1d2233","bold 32px sans-serif",400);
+    put("Date: "+today()+(total>1?"   Page "+(p+1)+" of "+total:""),30,205);
+    g.fillStyle="#fbeccb";g.fillRect(20,230,W-40,50);
+    const head="bold 26px sans-serif";
+    put("Date",30,264,"left",0,head);put("Description",210,264,"left",0,head);
+    put("Credit",750,264,"right",0,head);put("Received",900,264,"right",0,head);put("Balance",1050,264,"right",0,head);
+    let y=316;
+    if(p===0&&prev!==null){put("سابقہ بقایا",210,y);put(money(prev),1050,y,"right");y+=46}
+    part.forEach(({e,run})=>{
+      put(e.d,30,y);put(e.t||"",210,y,"left",0,0,390);
+      if(e.c)put(money(e.c),750,y,"right","#b3261e");
+      if(e.r)put(money(e.r),900,y,"right","#137a3f");
+      put(money(run),1050,y,"right");
+      g.fillStyle="#ddd";g.fillRect(20,y+13,W-40,1);y+=46;
+    });
+    const b=Math.round(bal(c));
+    put((b<0?"ایڈوانس رقم: ":"واجب الادا رقم: ")+money(Math.abs(b)),W-30,y+20,"right","#8e1f2f","bold 38px sans-serif");
+    out.push(cv);
+  }
+  return out;
+}
+function makePdf(list){
+  const o=["<</Type/Catalog/Pages 2 0 R>>",""], kids=[];
+  list.forEach((cv,i)=>{
+    const id=3+i*3, W=595, H=Math.round(595*cv.height/cv.width), jpg=atob(cv.toDataURL("image/jpeg",.9).split(",")[1]), draw="q "+W+" 0 0 "+H+" 0 0 cm /I Do Q";
+    kids.push(id+" 0 R");
+    o.push("<</Type/Page/Parent 2 0 R/MediaBox[0 0 "+W+" "+H+"]/Contents "+(id+1)+" 0 R/Resources<</XObject<</I "+(id+2)+" 0 R>>>>>>",
+      "<</Length "+draw.length+">>stream\n"+draw+"\nendstream",
+      "<</Type/XObject/Subtype/Image/Width "+cv.width+"/Height "+cv.height+"/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length "+jpg.length+">>stream\n"+jpg+"\nendstream");
+  });
+  o[1]="<</Type/Pages/Count "+list.length+"/Kids["+kids.join(" ")+"]>>";
+  let pdf="%PDF-1.4\n"; const at=[];
+  o.forEach((x,i)=>{at.push(pdf.length);pdf+=(i+1)+" 0 obj\n"+x+"\nendobj\n"});
+  const start=pdf.length;
+  pdf+="xref\n0 "+(o.length+1)+"\n0000000000 65535 f \n"+at.map(a=>String(a).padStart(10,"0")+" 00000 n \n").join("")+"trailer\n<</Size "+(o.length+1)+"/Root 1 0 R>>\nstartxref\n"+start+"\n%%EOF";
+  return btoa(pdf);
+}
+async function whatsapp(c){
+  const n=Number($("wn").value), kind=$("wf").value;
+  try{
+    const P=(window.Capacitor&&window.Capacitor.Plugins)||{};
+    if(kind==="text"){
+      const {rows,prev}=statement(c,n);
+      const text=message(c,n,false)+"\n\n"+(prev!==null?"سابقہ بقایا: "+money(prev)+"\n":"")+
+        rows.map(({e,run})=>e.d+" | "+(e.c?"Credit "+money(e.c):"Received "+money(e.r))+" | Bal "+money(run)+(e.t?" | "+e.t:"")).join("\n");
+      const url="https://wa.me/"+c.mobile+"?text="+encodeURIComponent(text);
+      if(c.mobile&&url.length<6000)location.href=url; else await P.Share.share({text});
+      return;
+    }
+    if(!P.Share)return alert("Sharing works only in the installed app");
+    const text=message(c,n,true), img=pages(c,n), name="khata_"+num(c)+"_"+today();
+    const data=kind==="pdf"?[[name+".pdf",makePdf(img)]]:img.map((cv,i)=>[name+"_"+(i+1)+".jpg",cv.toDataURL("image/jpeg",.92).split(",")[1]]);
+    const files=[];
+    for(const [path,d] of data)files.push((await P.Filesystem.writeFile({path,data:d,directory:"CACHE"})).uri);
+    navigator.clipboard&&navigator.clipboard.writeText(text).catch(()=>{});
+    await P.Share.share({text,files});
+  }catch(e){if(!/cancel/i.test(e.message))alert(e.message)}
 }
 function login(){
   $("tabs").innerHTML=""; page=""; open=null; editing=false;
@@ -112,13 +185,13 @@ function home(){
 function ledger(){
   editing=false;
   const c=list.find(x=>x.id===open); if(!c)return home();
-  const keep=["d","t","a","n"].map(i=>$(i)&&$(i).value);
+  const keep=["d","t","a","n","wn","wf"].map(i=>$(i)&&$(i).value);
   let run=0;
   const rows=[...(c.entries||[])].sort((a,b)=>a.d.localeCompare(b.d)).map(e=>{run+=e.c-e.r;return{e,run}}).reverse();
   view.innerHTML='<button id="back">Back</button><h3>'+num(c)+" - "+esc(c.name_en)+'<br>'+esc(c.name_ur)+'</h3><p>Balance: <b>'+money(bal(c))+'</b> <small>'+(pending?"Waiting to sync...":"")+'</small></p>'+
-    '<button id="wa" class="wa">Send balance on WhatsApp</button><button id="pr" class="alt">Print statement</button><button id="mob" class="alt">Edit customer</button>'+(c.mobile?'<p>Phone: '+esc(showPhone(c.mobile))+'</p>':'')+'<input id="d" type="date"><select id="t"><option value="c">Credit / واجب الادا</option><option value="r">Received / وصول</option></select><input id="a" type="number" inputmode="decimal" placeholder="Amount"><input id="n" placeholder="Description"><button id="save">Save entry</button>'+
+    '<select id="wn"><option value="20">Last 20 entries</option><option value="30">Last 30 entries</option><option value="40">Last 40 entries</option><option value="50">Last 50 entries</option><option value="0">All entries</option></select><select id="wf"><option value="image">Send as image</option><option value="pdf">Send as PDF</option><option value="text">Send as text</option></select><button id="wa" class="wa">Send on WhatsApp</button><button id="pr" class="alt">Print statement</button><button id="mob" class="alt">Edit customer</button>'+(c.mobile?'<p>Phone: '+esc(showPhone(c.mobile))+'</p>':'')+'<input id="d" type="date"><select id="t"><option value="c">Credit / واجب الادا</option><option value="r">Received / وصول</option></select><input id="a" type="number" inputmode="decimal" placeholder="Amount"><input id="n" placeholder="Description"><button id="save">Save entry</button>'+
     rows.map((x,i)=>'<div class="row"><span>'+esc(x.e.d)+"<br><small>"+esc(x.e.t)+'</small></span><span class="'+(x.e.c?"red":"green")+'">'+(x.e.c?"Credit "+money(x.e.c):"Received "+money(x.e.r))+'<br><small>Bal '+money(x.run)+' · <u data-i="'+i+'">delete</u></small></span></div>').join("");
-  $("d").value=keep[0]||today(); if(keep[1])$("t").value=keep[1]; $("a").value=keep[2]||""; $("n").value=keep[3]||"";
+  $("d").value=keep[0]||today(); if(keep[1])$("t").value=keep[1]; $("a").value=keep[2]||""; $("n").value=keep[3]||""; if(keep[4])$("wn").value=keep[4]; if(keep[5])$("wf").value=keep[5];
   $("back").onclick=()=>{open=null;page?report():home()};
   $("wa").onclick=()=>whatsapp(c); $("pr").onclick=()=>printLedger(c);
   $("mob").onclick=()=>customerForm(c);
